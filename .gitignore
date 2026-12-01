@@ -11,3 +11,4 @@ __pycache__/
 # Local-only test audio (regenerate: tests\fixtures\make_fixtures.ps1)
 tests/fixtures/*.wav
 build.log
+.release/

@@ -24,7 +24,8 @@ tanpa audio yang pernah dikirim ke jaringan.
 
 ## Pakai exe
 
-Unduh folder `locutor` hasil build, jalankan `locutor.exe`. Folder harus utuh (one-folder build).
+Unduh build dari [Releases](https://github.com/Irfandroid/locutor/releases), ekstrak, jalankan `locutor.exe`.
+Folder harus utuh (one-folder build).
 
 Belum ada installer dan belum code-signed: Windows SmartScreen akan memperingatkan.
 
