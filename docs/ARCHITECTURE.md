@@ -26,7 +26,10 @@ app/
   worker.py                  job runner subprocess
   cli.py                     add / run / list / benchmark
   ui/main.py                 Qt window, queue, transcript, settings
+  ui/theme.py                single retro stylesheet + palette
+installer/locutor.iss        per-user Inno Setup script
 build.ps1                    PyInstaller one-folder build
+build-installer.ps1          build.ps1 + Inno Setup
 ```
 
 No plugin system, no service layer, no ORM. SQLite + plain functions.
@@ -59,9 +62,9 @@ Segments are keyed by `(job_id, chunk_idx)`; re-running a chunk replaces its row
 
 ```sql
 jobs(id, path, file_hash, duration_ms, model, device, compute_type, preset,
-     beam, batch, lang_mode, context_prompt, status, rtf, chunker_version,
-     heartbeat_at, downgraded, error, created_at, started_at, finished_at,
-     audio_deleted)
+     beam, batch, lang_mode, context_prompt, status, stage, rtf,
+     chunker_version, heartbeat_at, downgraded, error, created_at,
+     started_at, finished_at, audio_deleted)
 chunks(job_id, idx, start_ms, end_ms, status)          -- status: pending|done
 segments(job_id, idx, chunk_idx, start_ms, end_ms, text, lang, edited, flagged)
 settings(key, value)
@@ -93,9 +96,16 @@ Runtime GPU failure (OOM/driver) mid-job downgrades to CPU, records `downgraded=
 
 ## Packaging
 
-PyInstaller one-folder (`build.ps1`), ~350 MB. Windowed, so there is no stdout: worker logs to `%LOCALAPPDATA%\locutor\logs\worker-<id>.log`.
+PyInstaller one-folder (`build.ps1`), ~350 MB, custom icon + version metadata. Windowed,
+so there is no stdout: worker logs to `%LOCALAPPDATA%\locutor\logs\worker-<id>.log`.
 
-Frozen UI spawns `locutor.exe --worker --job-id N`; source UI spawns `python -m app.worker`. `--selftest` builds the window offscreen and writes a marker file — used to smoke-test the build.
+`installer/locutor.iss` wraps the folder in a per-user Inno Setup installer
+(`{localappdata}\Programs\locutor`, Start Menu, optional desktop shortcut, uninstaller,
+Indonesian + English wizard). `PrivilegesRequired=lowest` means no UAC prompt.
+Unsigned: SmartScreen warns; there is no certificate, so this is documented, not hidden.
+
+Frozen UI spawns `locutor.exe --worker --job-id N`; source UI spawns `python -m app.worker`.
+`--selftest` builds the window offscreen and writes a marker file — used to smoke-test the build.
 
 ## Decisions
 

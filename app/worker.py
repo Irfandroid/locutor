@@ -45,7 +45,8 @@ def run_job(job_id: int, con=None) -> None:
             _log(job_id, f"decoding {job['path']}")
             duration = media.normalize(job["path"], wav)
             db.update_job(con, job_id, duration_ms=duration,
-                          file_hash=media.quick_hash(job["path"]))
+                          file_hash=media.quick_hash(job["path"]),
+                          stage="audio siap")
             job = db.get_job(con, job_id)
 
         if db.chunk_counts(con, job_id)[1] == 0 or job["chunker_version"] != chunker.CHUNKER_VERSION:
@@ -59,10 +60,13 @@ def run_job(job_id: int, con=None) -> None:
 
         db.update_job(con, job_id, status="transcribing", heartbeat_at=db.now())
         threads = int(db.get_setting(con, "threads") or 3)
+        db.update_job(con, job_id, stage="menyiapkan model")
         transcriber = Transcriber(
             job["model"], job["device"], job["compute_type"], threads,
             beam=job["beam"], batch=job["batch"],
         )
+        transcriber.load()
+        db.update_job(con, job_id, stage="model siap", heartbeat_at=db.now())
         hotwords = ", ".join(db.glossary_terms(con)[:50])[:500]
         done, total = db.chunk_counts(con, job_id)
         _log(job_id, f"transcribing {total} chunks with {job['model']} on {job['device']}")
@@ -73,6 +77,7 @@ def run_job(job_id: int, con=None) -> None:
                 break
             db.update_job(con, job_id, heartbeat_at=db.now())
             _log(job_id, f"chunk {chunk['idx']}: {chunk['start_ms']}-{chunk['end_ms']} ms")
+            db.update_job(con, job_id, stage=f"chunk {chunk['idx'] + 1}/{total}")
             try:
                 got = transcriber.transcribe_chunk(
                     wav, chunk["start_ms"], chunk["end_ms"],
@@ -95,7 +100,8 @@ def run_job(job_id: int, con=None) -> None:
             db.mark_chunk_done(con, job_id, chunk["idx"])
             db.update_job(con, job_id, heartbeat_at=db.now())
 
-        db.update_job(con, job_id, status="finalizing", heartbeat_at=db.now())
+        db.update_job(con, job_id, status="finalizing", heartbeat_at=db.now(),
+                      stage="menulis hasil")
         job = db.get_job(con, job_id)
         elapsed = time.time() - started
         rtf = elapsed / (job["duration_ms"] / 1000) if job["duration_ms"] else None
@@ -104,7 +110,8 @@ def run_job(job_id: int, con=None) -> None:
         segments = db.segments(con, job_id)
         out_dir = db.get_setting(con, "output_dir") or str(config.DEFAULT_OUTPUT_DIR)
         written = export.write_exports(job, segments, out_dir)
-        db.update_job(con, job_id, status="done", finished_at=db.now(), error=None)
+        db.update_job(con, job_id, status="done", finished_at=db.now(),
+                      error=None, stage="")
         if rtf:
             db.record_benchmark(con, job["device"], job["model"], job["compute_type"], rtf)
         _log(job_id, f"done, rtf={rtf:.2f} " if rtf else "done ")
@@ -120,7 +127,7 @@ def run_job(job_id: int, con=None) -> None:
     except Exception as exc:  # noqa: BLE001 - worker must persist any failure
         _log(job_id, "FAILED:\n" + traceback.format_exc())
         db.update_job(con, job_id, status="failed", error=str(exc)[:500],
-                      finished_at=db.now())
+                      finished_at=db.now(), stage="")
         raise SystemExit(1)
     finally:
         if own_con:

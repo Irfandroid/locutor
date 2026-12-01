@@ -13,12 +13,30 @@ def read_slice(wav_path, start_ms: int, end_ms: int, rate: int = 16000) -> np.nd
 
 
 def is_cached(model_name: str) -> bool:
-    """True when faster-whisper already has the model on disk."""
+    """True when faster-whisper already has a finished model on disk."""
+    return any(_repo_dir(model_name).glob("snapshots/*/model.bin"))
+
+
+def _repo_dir(model_name: str):
     from faster_whisper.utils import _MODELS  # private but pinned in requirements
 
     repo = _MODELS.get(model_name, model_name)
-    folder = config.MODEL_DIR / ("models--" + repo.replace("/", "--"))
-    return any(folder.glob("snapshots/*/*"))
+    return config.MODEL_DIR / ("models--" + repo.replace("/", "--"))
+
+
+def model_cache_bytes(model_name: str) -> int:
+    folder = _repo_dir(model_name)
+    if not folder.exists():
+        return 0
+    return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+
+
+def model_cache_percent(model_name: str) -> int:
+    """Rough download progress from cache size; never exact, good enough for UI."""
+    from .hardware import REQUIRED_BYTES
+
+    required = REQUIRED_BYTES.get(model_name, 2000) * 1024 * 1024
+    return min(99, int(model_cache_bytes(model_name) / required * 100))
 
 
 class Transcriber:

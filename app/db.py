@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   lang_mode TEXT DEFAULT 'auto',
   context_prompt TEXT DEFAULT '',
   status TEXT NOT NULL,
+  stage TEXT DEFAULT '',
   rtf REAL,
   chunker_version INTEGER DEFAULT 1,
   heartbeat_at INTEGER DEFAULT 0,
@@ -63,7 +64,8 @@ CREATE TABLE IF NOT EXISTS benchmarks (
 
 JOB_FIELDS = {
     "file_hash", "duration_ms", "model", "device", "compute_type", "preset",
-    "beam", "batch", "lang_mode", "context_prompt", "status", "rtf", "heartbeat_at",
+    "beam", "batch", "lang_mode", "context_prompt", "status", "stage", "rtf",
+    "heartbeat_at",
     "downgraded", "error", "started_at", "finished_at", "audio_deleted",
 }
 
@@ -90,6 +92,7 @@ def init(con: sqlite3.Connection) -> None:
     _ensure_column(con, "segments", "chunk_idx", "INTEGER NOT NULL DEFAULT -1")
     _ensure_column(con, "jobs", "beam", "INTEGER DEFAULT 1")
     _ensure_column(con, "jobs", "batch", "INTEGER DEFAULT 0")
+    _ensure_column(con, "jobs", "stage", "TEXT DEFAULT ''")
     con.commit()
 
 

@@ -3,25 +3,44 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, Qt, QTimer
+from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QPushButton,
-    QSpinBox, QSplitter, QStatusBar, QTableWidget, QTableWidgetItem,
-    QToolBar, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
+    QSpinBox, QSplitter, QStackedWidget, QStatusBar, QTableWidget,
+    QTableWidgetItem, QToolBar, QVBoxLayout, QWidget,
 )
 
-from .. import config, db, export, hardware, media
-from ..transcribe import is_cached
+from .. import __version__, config, db, export, hardware, media
+from ..transcribe import is_cached, model_cache_percent
 from ..worker import run_job  # noqa: F401  (kept for headless imports)
+from . import theme
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIO_FILTER = (
     "Audio/Video (*.mp3 *.m4a *.wav *.flac *.ogg *.opus *.mp4 *.mkv *.mov *.webm);;"
     "All files (*)"
 )
+AUDIO_SUFFIXES = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus",
+                  ".mp4", ".mkv", ".mov", ".webm"}
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
+
+STATUS_LABEL = {
+    "queued": "menunggu",
+    "preparing": "menyiapkan",
+    "transcribing": "mentranskrip",
+    "finalizing": "merapikan",
+    "done": "selesai",
+    "failed": "gagal",
+}
+MODEL_CHOICES = [
+    ("auto", "Otomatis (ikut hardware)"),
+    ("small", "Cepat — small"),
+    ("medium", "Seimbang — medium"),
+    ("large-v3-turbo", "Akurat — large-v3-turbo"),
+]
 
 
 def _keep_awake(on: bool) -> None:
@@ -40,14 +59,16 @@ class SettingsDialog(QDialog):
         form = QFormLayout(self)
 
         self.model = QComboBox()
-        self.model.addItems(["auto", "small", "medium", "large-v3-turbo"])
-        self.model.setCurrentText(db.get_setting(con, "model"))
+        for value, label in MODEL_CHOICES:
+            self.model.addItem(label, value)
+        index = self.model.findData(db.get_setting(con, "model"))
+        self.model.setCurrentIndex(max(0, index))
         form.addRow("Model", self.model)
 
         self.threads = QSpinBox()
         self.threads.setRange(1, 32)
         self.threads.setValue(int(db.get_setting(con, "threads") or 3))
-        form.addRow("CPU threads", self.threads)
+        form.addRow("CPU thread", self.threads)
 
         self.language = QComboBox()
         self.language.addItems(["auto", "id", "en"])
@@ -84,7 +105,7 @@ class SettingsDialog(QDialog):
             self.output.setText(chosen)
 
     def _save(self):
-        db.set_setting(self.con, "model", self.model.currentText())
+        db.set_setting(self.con, "model", self.model.currentData())
         db.set_setting(self.con, "threads", str(self.threads.value()))
         db.set_setting(self.con, "language", self.language.currentText())
         db.set_setting(self.con, "output_dir", self.output.text().strip())
@@ -102,26 +123,36 @@ class MainWindow(QMainWindow):
         self.running_job: int | None = None
         self.selected_job: int | None = None
 
-        self.setWindowTitle("locutor 1.0 — transcript lokal")
+        self.setWindowTitle(f"locutor {__version__} — transcript lokal")
         self.resize(1100, 760)
+        self.setAcceptDrops(True)
 
         toolbar = QToolBar()
         self.addToolBar(toolbar)
-        for label, slot in [
-            ("+ Tambah file", self.add_files),
-            ("Mulai", self.start_next),
-            ("Batal", self.cancel_job),
-            ("Retry", self.retry_job),
-            ("Export ulang", self.export_selected),
-            ("Pengaturan", self.open_settings),
-            ("Deteksi hardware", self.refresh_hardware),
-        ]:
+        actions = [
+            ("+ Tambah file", self.add_files, "Ctrl+O"),
+            ("Mulai", self.start_next, "Ctrl+Return"),
+            ("Batal", self.cancel_job, None),
+            ("Retry", self.retry_job, None),
+            ("Export ulang", self.export_selected, None),
+            ("Pengaturan", self.open_settings, "Ctrl+,"),
+            ("Deteksi hardware", self.refresh_hardware, None),
+        ]
+        for label, slot, shortcut in actions:
             action = toolbar.addAction(label)
             action.triggered.connect(slot)
+            if shortcut:
+                action.setShortcut(QKeySequence(shortcut))
 
         self.context = QLineEdit()
         self.context.setPlaceholderText("Konteks job (judul/agenda/nama) — dipakai untuk akurasi jargon")
         toolbar.addWidget(self.context)
+
+        self.banner = QLabel()
+        self.banner.setObjectName("banner")
+        self.banner.setWordWrap(True)
+        self.banner.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.banner.hide()
 
         splitter = QSplitter(Qt.Orientation.Vertical)
         self.jobs = QTableWidget(0, 6)
@@ -129,8 +160,23 @@ class MainWindow(QMainWindow):
         self.jobs.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.jobs.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.jobs.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.jobs.setAlternatingRowColors(True)
         self.jobs.itemSelectionChanged.connect(self.load_segments)
-        splitter.addWidget(self.jobs)
+
+        self.empty = QLabel(
+            "Seret rekaman ke sini\n"
+            "atau tekan Ctrl+O untuk memilih file\n\n"
+            "mp3 · m4a · wav · mp4 · mkv — diproses lokal, tanpa upload"
+        )
+        self.empty.setObjectName("emptyState")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setWordWrap(True)
+        self.empty.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+        self.jobs_stack = QStackedWidget()
+        self.jobs_stack.addWidget(self.empty)
+        self.jobs_stack.addWidget(self.jobs)
+        splitter.addWidget(self.jobs_stack)
 
         transcript = QWidget()
         layout = QVBoxLayout(transcript)
@@ -141,17 +187,29 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.search)
         self.segments = QTableWidget(0, 3)
         self.segments.setHorizontalHeaderLabels(["Waktu", "Teks", "Lang"])
+        self.segments.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.segments.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.segments.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.segments.setAlternatingRowColors(True)
         self.segments.itemChanged.connect(self.save_segment_edit)
         layout.addWidget(self.segments)
         splitter.addWidget(transcript)
         splitter.setSizes([260, 460])
-        self.setCentralWidget(splitter)
+
+        central = QWidget()
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(6, 6, 6, 0)
+        central_layout.addWidget(self.banner)
+        central_layout.addWidget(splitter)
+        self.setCentralWidget(central)
 
         self.setStatusBar(QStatusBar())
+        version = QLabel(f"v{__version__} · lokal")
+        self.statusBar().addPermanentWidget(version)
         self.profile = None
         self.refresh_hardware()
+
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=self.search.setFocus)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
@@ -169,11 +227,25 @@ class MainWindow(QMainWindow):
     def preset(self):
         return hardware.choose_preset(self.profile or hardware.probe())
 
+    # --- drag & drop ----------------------------------------------------
+    def dragEnterEvent(self, event):
+        urls = event.mimeData().urls()
+        if urls and any(Path(u.toLocalFile()).suffix.lower() in AUDIO_SUFFIXES for u in urls):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        names = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if names:
+            self.queue_files(names)
+            event.acceptProposedAction()
+
     # --- job list -------------------------------------------------------
     def add_files(self):
         names, _ = QFileDialog.getOpenFileNames(self, "Pilih audio/video", "", AUDIO_FILTER)
-        if not names:
-            return
+        if names:
+            self.queue_files(names)
+
+    def queue_files(self, names):
         preset = self.preset()
         model = db.get_setting(self.con, "model") or "auto"
         if model == "auto":
@@ -209,26 +281,56 @@ class MainWindow(QMainWindow):
         self.jobs.setRowCount(len(jobs))
         for row, job in enumerate(jobs):
             done, total = db.chunk_counts(self.con, job["id"])
-            progress = f"{done}/{total}" if total else "-"
-            if job["status"] in ("preparing", "transcribing") and total:
-                progress += self._eta(job, db.remaining_ms(self.con, job["id"]))
             values = [
                 Path(job["path"]).name,
                 f"{job['duration_ms'] / 1000:.0f}s" if job["duration_ms"] else "-",
                 job["model"],
-                job["status"] + (" (CPU fallback)" if job["downgraded"] else ""),
-                progress,
+                STATUS_LABEL.get(job["status"], job["status"])
+                + (" (CPU)" if job["downgraded"] else ""),
+                self._progress_text(job, done, total),
                 f"{job['rtf']:.2f}x" if job["rtf"] else "-",
             ]
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole, job["id"])
-                if col == 0 and job["error"]:
-                    item.setToolTip(job["error"])
+                if job["stage"]:
+                    item.setToolTip(job["stage"])
                 self.jobs.setItem(row, col, item)
             if job["id"] == selected:
                 self.jobs.selectRow(row)
         self.jobs.blockSignals(False)
+        self.jobs_stack.setCurrentIndex(0 if not jobs else 1)
+        self._update_banner()
+
+    def _progress_text(self, job, done: int, total: int) -> str:
+        if job["status"] in ("preparing", "transcribing", "finalizing") \
+                and not is_cached(job["model"]):
+            return f"unduh model ±{model_cache_percent(job['model'])}%"
+        if job["status"] == "queued":
+            return "menunggu"
+        if job["status"] == "done":
+            return f"{done}/{total}" if total else "-"
+        if not total:
+            return job["stage"] or "-"
+        text = f"{done}/{total}"
+        if job["status"] in ("preparing", "transcribing"):
+            text += self._eta(job, db.remaining_ms(self.con, job["id"]))
+        return text
+
+    def _update_banner(self):
+        preset = self.preset()
+        model = db.get_setting(self.con, "model") or "auto"
+        if model == "auto":
+            model = preset["model"]
+        if is_cached(model):
+            self.banner.hide()
+            return
+        size = hardware.REQUIRED_BYTES.get(model, 2000)
+        self.banner.setText(
+            f"Model {model} belum ada di disk (±{size} MB). Unduhan terjadi otomatis "
+            "saat job pertama; butuh internet sekali, audio tetap lokal."
+        )
+        self.banner.show()
 
     def _eta(self, job, remaining_ms: int) -> str:
         """ETA from measured RTF for this device+model, not a hardcoded guess."""
@@ -250,6 +352,7 @@ class MainWindow(QMainWindow):
         if job_id == self.selected_job:
             return
         self.selected_job = job_id
+        mono = QFont("Consolas", 9)
         self.segments.blockSignals(True)
         segs = db.segments(self.con, job_id)
         self.segments.setRowCount(len(segs))
@@ -257,13 +360,14 @@ class MainWindow(QMainWindow):
             time_item = QTableWidgetItem(
                 f"{export.clock_ts(seg['start_ms'])}–{export.clock_ts(seg['end_ms'])}"
             )
+            time_item.setFont(mono)
             time_item.setFlags(time_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             time_item.setData(Qt.ItemDataRole.UserRole, seg["idx"])
             text_item = QTableWidgetItem(seg["text"])
             lang_item = QTableWidgetItem(seg["lang"] or "")
             lang_item.setFlags(lang_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             if seg["flagged"]:
-                text_item.setToolTip("low confidence")
+                text_item.setToolTip("Keyakinan model rendah — periksa bagian ini")
             self.segments.setItem(row, 0, time_item)
             self.segments.setItem(row, 1, text_item)
             self.segments.setItem(row, 2, lang_item)
@@ -284,12 +388,13 @@ class MainWindow(QMainWindow):
         db.update_segment_text(self.con, self.selected_job, idx, item.text())
 
     # --- worker ---------------------------------------------------------
-    def start_next(self):
+    def start_next(self, quiet=False):
         if self.proc and self.proc.state() != QProcess.ProcessState.NotRunning:
             return
         job = db.next_queued(self.con)
         if job is None:
-            self.statusBar().showMessage("Tidak ada job di antrean", 5000)
+            if not quiet:
+                self.statusBar().showMessage("Tidak ada job di antrean", 5000)
             return
         self.proc = QProcess(self)
         if getattr(sys, "frozen", False):
@@ -317,13 +422,23 @@ class MainWindow(QMainWindow):
         _keep_awake(False)
         job_id, self.running_job = self.running_job, None
         self.proc = None
-        if code != 0 and job_id is not None:
-            # Worker died before it could record its own failure (import error,
-            # hard kill): stop the tick loop from respawning it forever.
+        if job_id is not None:
             job = db.get_job(self.con, job_id)
-            if job and job["status"] in ("queued", "preparing", "transcribing", "finalizing"):
+            if code != 0 and job and job["status"] in (
+                "queued", "preparing", "transcribing", "finalizing",
+            ):
+                # Worker died before it could record its own failure (import
+                # error, hard kill): stop the tick loop from respawning it.
                 db.update_job(self.con, job_id, status="failed",
                               error=f"worker exited with code {code}")
+                job = db.get_job(self.con, job_id)
+            if job and job["status"] == "failed" and job["error"] != "canceled":
+                box = QMessageBox(self)
+                box.setIcon(QMessageBox.Icon.Critical)
+                box.setWindowTitle("Job gagal")
+                box.setText(f"Job #{job_id} gagal. Audio tidak dihapus; perbaiki lalu Retry.")
+                box.setDetailedText(job["error"] or "tanpa pesan")
+                box.exec()
         self.tick()
         self.statusBar().showMessage("Worker selesai", 4000)
 
@@ -356,14 +471,14 @@ class MainWindow(QMainWindow):
         job_id = self._selected_id()
         if job_id is None:
             return
-        db.update_job(self.con, job_id, status="queued", error=None)
+        db.update_job(self.con, job_id, status="queued", error=None, stage="")
         self.refresh_jobs()
         self.statusBar().showMessage(f"Job #{job_id} masuk antrean ulang", 4000)
 
     def tick(self):
         self.refresh_jobs()
         if self.proc is None:
-            self.start_next()
+            self.start_next(quiet=True)
 
     # --- actions --------------------------------------------------------
     def export_selected(self):
@@ -387,6 +502,7 @@ def main() -> int:
     config.ensure_dirs()
     app = QApplication(sys.argv)
     app.setApplicationName("locutor")
+    theme.apply(app)
     con = db.connect()
     db.init(con)
     db.fail_orphans(con)

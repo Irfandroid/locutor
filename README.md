@@ -20,14 +20,22 @@ tanpa audio yang pernah dikirim ke jaringan.
 - Glossary istilah teknis + context prompt per job.
 - Viewer dengan search, edit per segmen (ikut ke export), badge low-confidence.
 - Export: `txt`, `clocked.txt`, `srt`, `vtt`, `json`.
+- Tema retro shareware 90-an: satu tema, kontras terjaga, tanpa animasi.
 - Mode offline tegas: tidak ada telemetri, tidak ada akun.
 
-## Pakai exe
+## Install
 
-Unduh build dari [Releases](https://github.com/Irfandroid/locutor/releases), ekstrak, jalankan `locutor.exe`.
-Folder harus utuh (one-folder build).
+Download `locutor-setup-1.0.0.exe` from [Releases](https://github.com/Irfandroid/locutor/releases) and run it.
 
-Belum ada installer dan belum code-signed: Windows SmartScreen akan memperingatkan.
+- Install **per user** di `%LOCALAPPDATA%\Programs\locutor`, tanpa admin/UAC.
+- Start Menu shortcut + uninstaller; desktop shortcut opsional.
+- Installer berbahasa Indonesia (bisa diganti English).
+- Belum code-signed: SmartScreen akan memperingatkan. Klik **More info → Run anyway** hanya jika kamu percaya sumbernya.
+
+Alternatif portable: unduh zip, ekstrak utuh, jalankan `locutor.exe`.
+
+Model Whisper diunduh sekali saat job pertama (500 MB–1,5 GB) ke `%LOCALAPPDATA%\locutor\models`.
+Aplikasi menampilkan peringatan + estimasi ukuran sebelum itu terjadi.
 
 ## Jalankan dari source
 
@@ -37,13 +45,15 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m app
 ```
 
-Build exe:
+Build exe + installer:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\build.ps1
-dist\locutor\locutor.exe
+.\build-installer.ps1 -Iscc "C:\Program Files\Inno Setup 6\ISCC.exe"
 ```
+
+`build.ps1` saja menghasilkan folder portable; `build-installer.ps1` menambah
+`installer\output\locutor-setup-1.0.0.exe` (butuh Inno Setup 6/7, tidak di-bundle).
 
 ## CLI (headless)
 
@@ -113,7 +123,8 @@ CI: `.github/workflows/ci.yml` (Windows, Python 3.12).
 - Refine pass (transkrip ulang segmen low-confidence dengan model lebih besar) belum ada; segmen ragu hanya ditandai.
 - GPU/CUDA path belum diverifikasi di mesin NVIDIA.
 - Job pertama setelah install memasukkan waktu unduh model ke RTF job tersebut.
-- Exe unsigned, belum ada installer.
+- Exe/installer unsigned; SmartScreen tetap muncul. Tidak ada auto-update.
+- Windows x64 saja; tidak ada build ARM64.
 
 ## Lisensi
 

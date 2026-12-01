@@ -13,3 +13,7 @@ tests/fixtures/*.wav
 build.log
 .release/
 .exehome*/
+
+# build artifacts
+installer/output/
+.uishot/
