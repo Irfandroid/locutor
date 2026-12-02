@@ -21,6 +21,14 @@ Rilis publik pertama.
 - Ikon dan metadata versi pada exe.
 - Build portable zip sebagai alternatif.
 
+### Integrasi Obsidian
+
+- Plugin `locutor-notes` (desktop): impor JSON transcript ke `inbox/` sebagai note
+  bertimestamp, label bilingual, dedupe by `file_hash`, tidak pernah menimpa note.
+- Export JSON diberi penanda `app`, `schema: locutor.transcript.v1`, `file_hash`,
+  `created_at`, `audio_path`.
+- Path audio untuk job baru disimpan absolut agar embed audio bekerja.
+
 ### Diketahui belum ada
 
 - Code signing (SmartScreen tetap muncul), auto-update, ARM64.

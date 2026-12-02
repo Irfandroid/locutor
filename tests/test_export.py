@@ -1,3 +1,5 @@
+import json
+
 from app import export
 
 JOB = {"path": r"C:\audio\rapat q4.m4a", "model": "small", "device": "cpu",
@@ -28,6 +30,14 @@ def test_exports_written(tmp_path):
     assert names == {"rapat q4.txt", "rapat q4.clocked.txt", "rapat q4.srt",
                      "rapat q4.vtt", "rapat q4.json"}
     assert "Oke kita mulai." in (tmp_path / "rapat q4.txt").read_text(encoding="utf-8")
+
+
+def test_json_carries_import_metadata():
+    payload = json.loads(export.render_json(JOB, SEGMENTS))
+    assert payload["app"] == "locutor"
+    assert payload["schema"] == "locutor.transcript.v1"
+    assert payload["audio_path"] == JOB["path"]
+    assert payload["segments"][0]["text"] == "Oke kita mulai."
 
 
 def test_clocked_text():

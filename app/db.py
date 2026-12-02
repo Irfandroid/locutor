@@ -102,6 +102,7 @@ def now() -> int:
 
 def add_job(con, path, duration_ms, model, device, compute_type, preset,
             beam=1, batch=0, lang_mode="auto", context_prompt="") -> int:
+    path = Path(path).resolve()
     cur = con.execute(
         "INSERT INTO jobs(path, duration_ms, model, device, compute_type, preset,"
         " beam, batch, lang_mode, context_prompt, status, created_at)"

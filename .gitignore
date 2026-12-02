@@ -17,3 +17,6 @@ build.log
 # build artifacts
 installer/output/
 .uishot/
+
+# obsidian plugin build
+obsidian-plugin/node_modules/

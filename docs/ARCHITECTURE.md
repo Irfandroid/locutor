@@ -30,6 +30,7 @@ app/
 installer/locutor.iss        per-user Inno Setup script
 build.ps1                    PyInstaller one-folder build
 build-installer.ps1          build.ps1 + Inno Setup
+obsidian-plugin/             desktop Obsidian plugin (TypeScript, esbuild)
 ```
 
 No plugin system, no service layer, no ORM. SQLite + plain functions.
@@ -93,6 +94,15 @@ Runtime GPU failure (OOM/driver) mid-job downgrades to CPU, records `downgraded=
 ## Export
 
 `write_exports` writes five files next to the configured output dir. SRT/VTT timestamps are `HH:MM:SS,mmm` derived from segment start/end. JSON carries job metadata + segments for scripting.
+
+## Obsidian plugin
+
+`exports/*.json` is the integration contract: `app`, `schema: locutor.transcript.v1`,
+`file_hash`, `created_at`, `audio_path`, `segments[]`. The plugin (`obsidian-plugin/`)
+reads that folder with Node `fs` (desktop only), renders Markdown, and writes through the
+Obsidian vault API. Dedupe keys on `file_hash|file|duration|segment count`; an existing note
+is never overwritten. `render.ts` and `importer.ts` are Obsidian-free and unit-tested;
+`main.ts` is the thin wiring layer.
 
 ## Packaging
 

@@ -20,6 +20,7 @@ tanpa audio yang pernah dikirim ke jaringan.
 - Glossary istilah teknis + context prompt per job.
 - Viewer dengan search, edit per segmen (ikut ke export), badge low-confidence.
 - Export: `txt`, `clocked.txt`, `srt`, `vtt`, `json`.
+- Plugin Obsidian: impor transcript ke `inbox/` sebagai note bertimestamp (manual, tanpa auto-import).
 - Tema retro shareware 90-an: satu tema, kontras terjaga, tanpa animasi.
 - Mode offline tegas: tidak ada telemetri, tidak ada akun.
 
@@ -73,6 +74,15 @@ DB, model cache, log worker, dan file sementara ada di `%LOCALAPPDATA%\locutor`.
 Set `LOCUTOR_HOME` untuk memindahkan semuanya.
 
 SRT selalu digenerate ulang dari DB, jadi edit manual di UI tidak hilang saat export ulang.
+
+## Obsidian
+
+Transcript bisa diimpor ke vault sebagai note bertimestamp lewat plugin `locutor-notes`
+(desktop, manual, tanpa auto-import). Unduh `locutor-obsidian-1.0.0.zip` dari Releases,
+pasang ke `.obsidian/plugins/locutor-notes/`, lalu jalankan
+`locutor notes: Import transkrip baru` dari Command Palette.
+
+Panduan lengkap, format note, dan troubleshooting: [docs/OBSIDIAN.md](docs/OBSIDIAN.md).
 
 ## Model & kecepatan
 

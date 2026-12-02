@@ -48,9 +48,23 @@ def render_vtt(segments) -> str:
     return "WEBVTT\n\n" + body
 
 
+def _job_value(job, key, default=None):
+    try:
+        keys = job.keys()
+    except AttributeError:
+        keys = job
+    return job[key] if key in keys else default
+
+
 def render_json(job, segments) -> str:
+    created = _job_value(job, "created_at")
     return json.dumps({
+        "app": "locutor",
+        "schema": "locutor.transcript.v1",
         "file": job["path"],
+        "audio_path": job["path"],
+        "file_hash": _job_value(job, "file_hash", ""),
+        "created_at": created,
         "model": job["model"],
         "device": job["device"],
         "compute_type": job["compute_type"],
